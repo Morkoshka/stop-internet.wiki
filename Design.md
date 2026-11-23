@@ -97,11 +97,14 @@ the icon stays green with the tunnel down too: the proxy core may go out
 directly either way, and whether it runs is not checked.
 
 Without TUN the proxy core finds its server through the system resolver, so
-proxy mode also lets the Windows DNS client (`svchost.exe`) send queries to
-port 53. The router and the provider then see the names programs look up,
-not their traffic: whatever does not go through the proxy stays blocked. The
-browser does not look names up itself when it uses the proxy. Tunnel-only
-mode keeps DNS closed while the tunnel is down.
+proxy mode, while the tunnel is down, also lets the Windows DNS client
+(`svchost.exe`) send queries to port 53. The router and the provider then
+see the names programs look up, not their traffic: whatever does not go
+through the proxy stays blocked. The browser does not look names up itself
+when it uses the proxy. With the tunnel up, DNS goes through the tunnel only:
+Windows may send a query to every adapter at once, so the rule would leak
+names to the router. Tunnel-only mode keeps DNS closed while the tunnel is
+down.
 
 "Normal internet" lowers protection, so switching to it needs an elevated
 administrator, which the tray gets through a UAC prompt. It lasts as long as
@@ -110,6 +113,12 @@ by default) and then returns to "tunnel only". It also ends on every service
 start, boot, wake-up from sleep or hibernation and user logon. Proxy mode
 survives a wake-up and a logon; a service start always begins in "tunnel
 only".
+
+The tray can choose between the two protected modes by itself: proxy mode
+while the system proxy of Windows points to this computer, as it does with
+Happ in system proxy mode, and "tunnel only" otherwise. It never selects
+"normal internet" and leaves it alone while it lasts. See
+[Tray icon and named pipe](#tray-icon-and-named-pipe).
 
 ## Policy
 
@@ -124,7 +133,7 @@ mode and state without touching the system.
 | 2 | permit traffic on the tunnel adapter | session | protected mode, tunnel up |
 | 3 | permit tunnel daemon (`happd.exe`) | session | protected mode, tunnel up |
 | 4 | permit proxy core (`xray.exe`) | session | proxy mode |
-| 5 | permit DNS queries of the Windows DNS client (`svchost.exe`, remote port 53, outbound) | session | proxy mode |
+| 5 | permit DNS queries of the Windows DNS client (`svchost.exe`, remote port 53, outbound) | session | proxy mode, tunnel down |
 | 6 | permit loopback | persistent | always |
 | 7 | permit DHCP and DHCPv6 | persistent | always |
 | 8 | permit IPv6 neighbor discovery | persistent | always |
@@ -285,6 +294,30 @@ administrator rights:
   between "tunnel only" and proxy mode directly, offers "normal internet"
   for each duration of the configuration, opens the service log and closes
   the icon. Closing the icon does not change the protection.
+- "Автоматически" in the menu, on by default, keeps the protected mode in
+  line with the system proxy of the user. While the manual proxy or the
+  proxy script of Windows points to a loopback address, the VPN client runs
+  in system proxy mode and the tray asks for proxy mode; otherwise it asks
+  for "tunnel only". Leaving the proxy on after a crash of the client is
+  safe: nothing listens on it, and the rest of the traffic stays blocked.
+  - The settings are read with `WinHttpGetIEProxyConfigForCurrentUser`,
+    which returns the proxy and the script only while they are turned on,
+    whenever something under
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+    changes (`RegNotifyChangeKeyValue`), as Chromium does. After each
+    status poll the mode is checked again, so it is right again after a
+    service start or the end of "normal internet".
+  - It is the tray and not the service, because the proxy is a setting of
+    the user, and the service, as LocalSystem, cannot tell whose setting
+    counts. It needs no new right: every client of the pipe may switch
+    between the protected modes.
+  - Choosing a protected mode by hand turns it off, choosing "normal
+    internet" does not. The choice is kept in `HKCU\Software\stop-internet`
+    (`FollowSystemProxy`), which `uninstall` leaves, like the
+    configuration. While it is on, a mode set with `stopinet mode tunnel`
+    or `proxy` is set back within a second.
+  - With several users signed in at once, each tray follows the proxy of
+    its own user; it should stay on for one of them only.
 - The menu opens with its left edge at the cursor and its bottom edge on
   the taskbar (beside it for a top or side taskbar, above the icon in the
   overflow area), so the taskbar never covers it. The cursor, the icon
@@ -344,7 +377,7 @@ Limits:
 | `stopinet-core` | library | configuration, policy model, mode selection with its timer, pipe protocol; no unsafe code, no system calls |
 | `stopinet-win` | library | WFP engine, persistent baseline, adapter lookup and notifications, named pipe, tray autostart; all unsafe code of the service and the CLI |
 | `stopinet-service` | LocalSystem service | WFP filters, tunnel, power and logon events, named pipe server |
-| `stopinet-tray` | user session | status icon, menu in Russian, mode switching; its window code is its own unsafe code |
+| `stopinet-tray` | user session | status icon, menu in Russian, mode switching, following the system proxy; its window and registry code is its own unsafe code |
 | `stopinet` | CLI | policy dry run, trial, install, uninstall, panic, status, mode |
 
 - The tray and the CLI talk to the service over a named pipe. Its security
@@ -385,7 +418,8 @@ Limits:
   plan (including "the persistent part is the same in every state"), the
   tunnel observation, the event loop of the service, the mode selection
   with its timer and resets, the pipe protocol, a round trip over a real
-  named pipe, and the icons and menu of the tray. They run in CI.
+  named pipe, the icons and menu of the tray, and how it reads the system
+  proxy and picks the mode from it. They run in CI.
 - Anything that installs filters or services is tested manually by the owner
   of the machine, following a written checklist
   ([`docs/testing.md`](Manual-tests)): capture traffic on the
@@ -415,7 +449,8 @@ Limits:
    named pipe.
 4. Windows service: persistent and boot-time filters, crash and power
    handling; `install`, `uninstall`, `panic`, `status`. **Done.**
-5. Tray icon, named pipe, mode switching, UAC and timed normal mode.
-   **Written**; the manual tests (part C of the checklist) are pending.
+5. Tray icon, named pipe, mode switching, UAC, timed normal mode and the
+   automatic choice by the system proxy. **Written**; part C of the manual
+   tests passed, part D (the automatic choice) is pending.
 6. Installer package and a recovery guide.
 7. Full test checklist, release builds.
