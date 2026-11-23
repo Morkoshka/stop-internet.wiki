@@ -5,8 +5,9 @@ Everything that installs filters or services is tested by hand on a real
 machine. Unit tests cover the logic; these steps cover what only Windows can
 show. Each step says what it changes, how to undo it and what to expect.
 
-This page covers the Windows service (roadmap step 4). The full checklist
-with traffic captures comes with step 7.
+This page covers the Windows service (roadmap step 4) and the tray icon with
+mode switching (step 5). The full checklist with traffic captures comes with
+step 7.
 
 ## Before you start
 
@@ -35,8 +36,8 @@ with traffic captures comes with step 7.
   persistent ones included. `.\target\release\stopinet.exe panic` does the
   same.
 - What to look at:
-  - `stopinet status`: service state, objects of stop-internet in the Base
-    Filtering Engine, tunnel state. Changes nothing.
+  - `stopinet status`: service state, mode, objects of stop-internet in the
+    Base Filtering Engine, tunnel state. Changes nothing.
   - `Get-Content C:\ProgramData\stop-internet\service.log -Tail 20`: the
     service log. It contains no addresses and is safe to share.
 
@@ -67,3 +68,28 @@ machine without stop-internet filters.
 | B6 | Sleep, wake up | As A6; nothing passes before the tunnel is back. |
 | B7 | Restart Windows, then shut down and power on (Fast Startup) | Before Happ connects nothing loads; after it connects everything works. The log shows a new start of the service and the baseline both times. |
 | B8 | `stopinet uninstall` | "service removed", every filter removed, programs deleted; configuration and log stay in `C:\ProgramData\stop-internet`. |
+
+## C. Tray icon and modes
+
+The service is installed with the persistent baseline, as after B1. Build the
+new version and install it from the elevated window; the installed
+configuration stays. A few steps need an ordinary PowerShell window, not
+elevated; they say so.
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | `cargo build --release`, then `.\target\release\stopinet.exe install` | "tray icon set to start at every sign-in", "service running", "tray icon started". A shield appears in the notification area, maybe under the ^ arrow (drag it next to the clock to keep it in view). Changes: `stopinet-tray.exe` in `C:\Program Files\stop-internet`, the value `stop-internet` in `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`. Undo: `stopinet uninstall`, or turn off `stopinet-tray` in Task Manager, Startup apps. |
+| C2 | Hover over the icon; `stopinet status` | With Happ connected: a green shield with a check mark, tooltip "Только туннель", "интернет через VPN"; `status` shows `mode: tunnel only, tunnel up`. A click opens the menu with its left edge at the cursor and wholly above the taskbar; with the dark app theme of Windows the menu is dark. |
+| C3 | Disconnect Happ, then connect again | Within about 2 s the shield turns red with a cross, "туннеля нет, интернет закрыт"; after the reconnect it is green again. |
+| C4 | In an ordinary PowerShell: `& 'C:\Program Files\stop-internet\stopinet.exe' status`, then the same with `mode normal --minutes 1` | `status` shows the mode too: the pipe admits the interactive user. `mode normal` is refused: "normal internet lowers protection: run this from an elevated terminal". The log shows "normal internet refused". Nothing changes. |
+| C5 | Tray menu: Прокси | The round mark moves to Прокси, the shield stays green; the log shows "mode Proxy asked". With Happ in system proxy mode (TUN off) sites load through the proxy, and `stopinet policy --mode proxy` lists "Windows DNS client (svchost.exe, port 53)"; apps that ignore the proxy, for example Telegram without a proxy set, stay blocked. Back: menu, Только туннель. |
+| C6 | Menu: Обычный интернет, На 15 минут; answer **No** in the UAC prompt (program `stopinet-tray.exe`, unknown publisher) | Nothing changes. |
+| C7 | The same, answer **Yes** | The shield turns grey with a dash, tooltip "Защита выключена", "ещё 15 мин"; with Happ disconnected sites load directly. Log: "normal internet for 15 min, asked by an administrator". Back: menu, Только туннель, without a prompt. |
+| C8 | Disconnect Happ. In the elevated window: `stopinet mode normal --minutes 1`; start a large download or a video in the browser; wait | After a minute and at most 2 s more the shield turns red, the log shows "normal internet time is up", and the download or video stops: returning to a protected mode cuts direct connections. Connect Happ again. |
+| C9 | Menu: Прокси; sleep, wake up | Still Прокси (log "woke up, mode Proxy"). Then menu: Обычный интернет, До перезагрузки или сна (UAC), sleep and wake up again: log "woke up, mode TunnelOnly", the shield is green or red. |
+| C10 | Normal internet until reboot as in C9, then sign out (Start, your name, Sign out) and sign in | The log shows "user logged on, mode TunnelOnly". The tray icon starts by itself after the sign-in. |
+| C11 | Normal internet until reboot, then shut down and power on (Fast Startup) | Tunnel only after the power-on: the log shows a new start of the service or "user logged on, mode TunnelOnly". |
+| C12 | `Stop-Service stopinet`, look at the icon, then `Start-Service stopinet` | While stopped: a red shield, "Служба остановлена", the menu offers only the log and closing. After the start the icon follows the tunnel again within a second or two. |
+| C13 | Menu: Журнал службы; then menu: Закрыть значок | The log opens in Notepad. Closing removes the icon only; `stopinet status` still shows the service running. Start the icon again with Win+R: `"C:\Program Files\stop-internet\stopinet-tray.exe"`. Starting it a second time adds no second icon. |
+| C14 | Optional: `stopinet uninstall`, then install again as in C1 | The icon disappears, "tray icon no longer starts at sign-in"; Task Manager no longer lists it under Startup apps. `install` brings back the service, the baseline and the icon. |
+| C15 | Settings, Personalization, Colors: switch "Choose your mode" between Dark and Light, open the tray menu after each switch | The menu follows the app theme: dark, then light. Switch back afterwards. |
