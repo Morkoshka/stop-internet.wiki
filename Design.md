@@ -450,6 +450,14 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
 - The programs and the installer are not signed. The UAC prompt shows
   "Unknown publisher", and SmartScreen may warn about a downloaded
   installer.
+- Releases are built by GitHub Actions only. A version tag runs the
+  Release workflow: it builds the tagged commit with the dependencies of
+  `Cargo.lock`, runs the tests and puts the installer into a draft release
+  with its SHA-256 and a build provenance attestation signed through
+  Sigstore, so `gh attestation verify` shows that a downloaded installer
+  came from that workflow and tag. The text of the release comes from the
+  changelogs. The draft is published by hand, after section G of the
+  [manual tests](Manual-tests).
 
 ## Decisions
 
@@ -486,11 +494,15 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
   proxy and picks the mode from it. They run in CI.
 - Anything that installs filters or services is tested manually by the owner
   of the machine, following a written checklist
-  ([`docs/testing.md`](Manual-tests)): capture traffic on the
-  physical adapter with `pktmon`, read WFP audit events (5157), and go
-  through the scenarios: kill the client and its core, disconnect the tunnel,
-  pull the cable, sleep and wake, reboot, kill the service, IPv6, DNS, UDP and
-  QUIC, an excluded app before and after the tunnel drops.
+  ([`docs/testing.md`](Manual-tests)): capture what leaves through the
+  physical adapter with `pktmon`
+  ([`tools/leaks.ps1`](https://github.com/Morkoshka/stop-internet/blob/main/tools/leaks.ps1), which also sends probes like an
+  ordinary program), read WFP audit events (5157,
+  [`tools/blocked.ps1`](https://github.com/Morkoshka/stop-internet/blob/main/tools/blocked.ps1)), and go through the
+  scenarios: kill the client and its core, disconnect the tunnel, pull the
+  cable, sleep and wake, reboot, kill the service, IPv6, DNS, UDP and QUIC,
+  an excluded app before and after the tunnel drops. A capture of normal
+  internet comes first and proves that the capture sees the wire.
 - New rules are tried with `stopinet trial` first: session filters that
   roll back after a timeout. The service is tested in session-only mode
   before the persistent baseline, and `stopinet panic` is checked right after
