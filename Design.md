@@ -197,9 +197,10 @@ every mode and state.
   and adds the session rules for the current tunnel state. Only then does it
   report "running". If any step fails, it exits with an error code and the
   previous baseline keeps blocking.
-- **Tunnel up or down.** The service listens to interface change
-  notifications (`NotifyIpInterfaceChange`) and rechecks every 2 seconds as a
-  safety net. On a change it rebuilds the session rules. The tunnel is "up"
+- **Tunnel up or down.** The service listens to notifications about
+  interfaces (`NotifyIpInterfaceChange`) and their addresses
+  (`NotifyUnicastIpAddressChange`) and rechecks every 2 seconds as a safety
+  net. On a change it rebuilds the session rules. The tunnel is "up"
   when an adapter with the configured alias and driver exists and is
   operational.
 - **Sleep and wake-up.** On `PBT_APMRESUMEAUTOMATIC`, sent on every wake-up
@@ -357,9 +358,9 @@ administrator rights:
   first, because a running program cannot be replaced or deleted.
 - One icon per session (a mutex in the `Local\` namespace). The icon comes
   back when Explorer restarts (`TaskbarCreated`). The icons are drawn in
-  code. `docs/images` has SVG copies for the documentation, and a unit
-  test checks that they match the shape, the colors and the signs of the
-  code.
+  code (`stopinet-icon`). `docs/images` has SVG copies for the
+  documentation, and a unit test checks that they match the shape, the
+  colors and the signs of the code.
 
 ## Excluded apps when the tunnel drops
 
@@ -395,6 +396,7 @@ Limits:
 | `stopinet-service` | LocalSystem service | WFP filters, tunnel, power and logon events, named pipe server |
 | `stopinet-tray` | user session | status icon, menu in Russian or English, mode switching, following the system proxy; its window and registry code is its own unsafe code |
 | `stopinet` | CLI | policy dry run, trial, install, uninstall, panic, status, mode |
+| `stopinet-icon` | library | the shield: pixels of the tray icon, the `.ico` of the installer, the icon and version resources of the programs; no unsafe code |
 | `installer/` | Inno Setup | wizard, entry in Settings → Apps, Start menu shortcuts; wraps `stopinet install` and `uninstall`, see [Installer](#installer) |
 
 - The tray and the CLI talk to the service over a named pipe. Its security
@@ -411,6 +413,14 @@ Limits:
 - The service log, `%ProgramData%\stop-internet\service.log`, records events
   (start, stop, mode changes, tunnel up and down, errors), never remote
   addresses. Over 1 MiB it starts over and keeps one previous file.
+- The programs carry the green shield and their version. The build script
+  of each one draws the shield in sizes from 16 to 256 pixels and writes
+  it, with the version from `Cargo.toml` and a name for Task Manager
+  ("stop-internet", "stop-internet service", "stop-internet command-line
+  tool"), into a `.res` file that the linker adds to the program, without
+  the resource compiler of the Windows SDK. The installer gets the same
+  shield as an `.ico` file, and Settings → Apps shows the icon of
+  `stopinet-tray.exe`.
 
 ## Installer
 
@@ -482,9 +492,10 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
   included. It exists only while the tunnel is up; once the service sees
   the tunnel down, the session filters change, and WFP authorizes the open
   connections again, against the baseline. The service reads the addresses
-  of the adapter together with its state, every 2 seconds and on interface
-  changes, so an address that the client assigns a moment after the
-  adapter comes up gets its filter too.
+  of the adapter together with its state, on every change of an interface
+  or an address and every 2 seconds. An address that the client assigns a
+  moment after the adapter comes up changes no interface, but its own
+  notification puts its filter in place at once.
 - **Rust.** Filtering happens in the Windows kernel, so the language does not
   affect network speed. Rust gives a small native service without a runtime
   or garbage collector, memory safety, and typed Windows API bindings from
@@ -514,7 +525,8 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
   ([`docs/testing.md`](Manual-tests)): capture what leaves through the
   physical adapter with `pktmon`
   ([`tools/leaks.ps1`](https://github.com/Morkoshka/stop-internet/blob/main/tools/leaks.ps1), which also sends probes like an
-  ordinary program), read WFP audit events (5157,
+  ordinary program and judges what it saw by the rules of the installed
+  configuration), read WFP audit events (5157,
   [`tools/blocked.ps1`](https://github.com/Morkoshka/stop-internet/blob/main/tools/blocked.ps1)), and go through the
   scenarios: kill the client and its core, disconnect the tunnel, pull the
   cable, sleep and wake, reboot, kill the service, IPv6, DNS, UDP and QUIC,

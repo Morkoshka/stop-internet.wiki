@@ -71,7 +71,8 @@ machine without stop-internet filters.
 | B5 | Disconnect Happ; run `Resolve-DnsName example.com -DnsOnly` | The name does not resolve and sites do not load while the tunnel is down; an app from `direct` keeps its connections. Connect again: everything works. |
 | B6 | Sleep, wake up | As A6; nothing passes before the tunnel is back. |
 | B7 | Restart Windows, then shut down and power on (Fast Startup) | Before Happ connects nothing loads; after it connects everything works. The log shows a new start of the service and the baseline both times. |
-| B8 | `stopinet uninstall` | "service removed", every filter removed, programs deleted; configuration and log stay in `C:\ProgramData\stop-internet`. |
+| B8 | Disconnect Happ, connect it again; then `Get-Content C:\ProgramData\stop-internet\service.log -Tail 6` | After "tunnel down", one or two lines "mode TunnelOnly, tunnel up: … filters in the session". The last one has as many filters as `stopinet status` shows. If there are two, Happ gave the adapter its address after bringing it up; the second line then follows within a fraction of a second, without waiting for the check every 2 s. |
+| B9 | `stopinet uninstall` | "service removed", every filter removed, programs deleted; configuration and log stay in `C:\ProgramData\stop-internet`. |
 
 ## C. Tray icon and modes
 
@@ -141,6 +142,7 @@ in Explorer.
 | E9 | Settings, Apps, stop-internet, Uninstall; answer **No** to deleting the configuration | The icon disappears. `Get-Service stopinet` finds nothing, the `netsh wfp` check counts 0, `C:\Program Files\stop-internet` and the Start menu folder are gone, `C:\ProgramData\stop-internet` stays. Sites load with Happ disconnected. |
 | E10 | Run the installer with "Trial mode" on | `stopinet status`: session-only, provider "session". `Stop-Service stopinet` removes every filter, `Start-Service stopinet` brings them back. Then run it again with "Trial mode" off (the wizard remembers the last choice): persistent, as in E2. |
 | E11 | Run the installer with "Start menu folder" off | Everything as in E4, but the Start menu folder "stop-internet" is gone. Win+R: `"C:\Program Files\stop-internet\stopinet-tray.exe" --panic` asks as in E5; answer **No**. Then run the installer again with the folder on (the wizard remembers the last choice): the folder is back. |
+| E12 | Explorer: `target\installer` and `C:\Program Files\stop-internet`; the properties of `stopinet-tray.exe`, Details tab; Task Manager, Processes and Startup apps; Settings, Apps | The installer, `unins000.exe` and the three programs show the green shield; if Explorer still shows the old picture, its icon cache is behind (`ie4uinit.exe -show` refreshes it). Details: file description "stop-internet", file and product version 0.1.0, product name stop-internet, copyright "Copyright (c) 2026 Morkoshka". Task Manager: "stop-internet" and "stop-internet service" with the shield; Startup apps: "stop-internet", publisher Morkoshka. Settings, Apps: stop-internet with the shield. |
 
 ## F. Leaks
 
@@ -205,9 +207,24 @@ How to read the report:
   way, through the tunnel for example. A leak is a probe address under
   "Sent to the internet" with program `powershell`. With program `happd`,
   Happ itself sent the probe directly.
+- **Verdict**, the first column, and the last lines: the script judges each
+  row by the rules of stop-internet for the modes it saw while recording.
+  It asks the service for the mode and the tunnel once a second, as the
+  tray icon does, and takes the rules from `stopinet policy`, that is from
+  the installed configuration. `ok`: the rules allow it. `LEAK`: the
+  program that opened it is known and not allowed. `?`: the program is
+  unknown or only a guess; look at such a row with the points above. The
+  last lines say "No leaks" or list what leaked, packets with a foreign
+  source address included, and add a note when the VPN client sends DNS
+  directly. If the mode or the tunnel changed while recording, what any of
+  those states allows counts for the whole recording: the capture does not
+  tell when a packet left. With normal internet on there is no verdict, only
+  whether the probe to 1.1.1.1 left through the physical adapter.
 
 Boot cannot be checked this way: the capture does not survive a reboot.
 B7 checks it.
+
+In F2 to F10 the report must end with "No leaks".
 
 | # | Do | Expect |
 |---|---|---|
