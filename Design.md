@@ -343,7 +343,9 @@ administrator rights:
   first, because a running program cannot be replaced or deleted.
 - One icon per session (a mutex in the `Local\` namespace). The icon comes
   back when Explorer restarts (`TaskbarCreated`). The icons are drawn in
-  code, so the repository holds no images.
+  code. `docs/images` has SVG copies for the documentation, and a unit
+  test checks that they match the shape, the colors and the signs of the
+  code.
 
 ## Excluded apps when the tunnel drops
 
@@ -450,7 +452,6 @@ Limits:
 4. Windows service: persistent and boot-time filters, crash and power
    handling; `install`, `uninstall`, `panic`, `status`. **Done.**
 5. Tray icon, named pipe, mode switching, UAC, timed normal mode and the
-   automatic choice by the system proxy. **Written**; part C of the manual
-   tests passed, part D (the automatic choice) is pending.
+   automatic choice by the system proxy. **Done.**
 6. Installer package and a recovery guide.
 7. Full test checklist, release builds.
