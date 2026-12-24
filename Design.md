@@ -42,6 +42,9 @@ It does not protect against:
 - routing decisions of the VPN client itself. What the client sends directly
   (direct rules, excluded apps, "proxy only selected apps") goes directly, by
   design. stop-internet guarantees only that nothing bypasses the client;
+- guests of Hyper-V: WSL2, containers, virtual machines, Windows Sandbox.
+  The filters of the host do not see their traffic, see
+  [Mapping to WFP](#mapping-to-wfp);
 - software running as administrator: it can stop the service or remove the
   filters. Stopping is still fail-closed, removal is not;
 - anything inside the tunnel, which is the job of the VPN.
@@ -87,7 +90,7 @@ update checks of Happ.
 | Mode | Applications | VPN client on the physical adapter | Tray icon |
 |---|---|---|---|
 | Tunnel only (default) | through the tunnel | tunnel daemon, only while the tunnel is up | green / red |
-| Proxy | through the tunnel or the client's local proxy | tunnel daemon while the tunnel is up; proxy core and DNS queries of the system resolver always | green |
+| Proxy | through the tunnel or the client's local proxy | tunnel daemon while the tunnel is up; proxy core always; DNS queries of the system resolver while the tunnel is down | green |
 | Normal internet | anything | anything | grey |
 
 In every protected mode, applications from the `direct` list may use the
@@ -156,9 +159,18 @@ every mode and state.
   sublayers. Allow rules of Windows Firewall or other software cannot open
   holes in the baseline.
 - Layers: `ALE_AUTH_CONNECT` and `ALE_AUTH_RECV_ACCEPT` for IPv4 and IPv6.
-  Forwarded traffic (hotspot, Hyper-V NAT) is blocked by "block everything".
+  "Block everything" is on `IPFORWARD` as well, so traffic that the network
+  stack of the host forwards, for example from a mobile hotspot, is blocked
+  in the protected modes.
   Rule 2 alone is on `OUTBOUND_IPPACKET`, which sees every packet, see
   [Decisions](#decisions).
+- Guests of Hyper-V are not covered: WSL2, containers, virtual machines and
+  Windows Sandbox. Their packets go through a virtual switch, where the
+  filters of the host do not see them. While the tunnel is up, a guest
+  behind the NAT of Hyper-V follows the routes of the host into the tunnel.
+  Without the tunnel its traffic goes out past the block. A guest bridged to
+  the network by an external switch is past the tunnel at any time.
+  stop-internet has no rules for guests.
 - Conditions:
 
 | Matcher | WFP condition |
@@ -307,8 +319,11 @@ administrator rights:
   line with the system proxy of the user. While the manual proxy or the
   proxy script of Windows points to a loopback address, the VPN client runs
   in system proxy mode and the tray asks for proxy mode; otherwise it asks
-  for "tunnel only". Leaving the proxy on after a crash of the client is
-  safe: nothing listens on it, and the rest of the traffic stays blocked.
+  for "tunnel only". If the client crashes and leaves the proxy on, nothing
+  listens on it, and the traffic of the programs stays blocked. But the mode
+  stays "proxy", and there, while the tunnel is down, the Windows DNS client
+  may send queries (rule 6): the router and the provider see the names
+  programs look up. This is accepted, see [Modes](#modes).
   - The settings are read with `WinHttpGetIEProxyConfigForCurrentUser`,
     which returns the proxy and the script only while they are turned on,
     whenever something under
@@ -357,8 +372,10 @@ administrator rights:
   Manager under Startup apps. `install` and `uninstall` close running icons
   first, because a running program cannot be replaced or deleted.
 - One icon per session (a mutex in the `Local\` namespace). The icon comes
-  back when Explorer restarts (`TaskbarCreated`). The icons are drawn in
-  code (`stopinet-icon`). `docs/images` has SVG copies for the
+  back when Explorer restarts (`TaskbarCreated`); while the shell does not
+  take it, for example at a busy sign-in, the program tries again every
+  second. After a change of the display scale it is drawn again in the new
+  size. The icons are drawn in code (`stopinet-icon`). `docs/images` has SVG copies for the
   documentation, and a unit test checks that they match the shape, the
   colors and the signs of the code.
 
@@ -376,9 +393,10 @@ Limits:
   The path changes from "through the VPN daemon" to "directly", so the source
   port seen by the server changes. TCP connections are reset; UDP sessions
   often recover. stop-internet adds no break of its own.
-- While the tunnel is down, the system DNS resolver stays blocked, otherwise
-  the domains of all applications would leak. Excluded apps can keep existing
-  connections but cannot resolve new names until the tunnel returns.
+- In tunnel-only mode the system DNS resolver stays blocked while the tunnel
+  is down, otherwise the domains of all applications would leak. Excluded
+  apps can keep existing connections but cannot resolve new names until the
+  tunnel returns. In proxy mode it is open then, see [Modes](#modes).
 - A game may depend on its platform client (for example Steam) for its
   session. Such a client has to be in the `direct` list too.
 - While Happ is connected, it carries excluded apps through `happd.exe` and
@@ -426,9 +444,10 @@ Limits:
 
 `installer/stop-internet.iss` builds `stop-internet-<version>-setup.exe`
 with Inno Setup 6.4 or later; `tools/build-installer.ps1` builds the
-programs and passes the version from `Cargo.toml`. The installer is a
-wrapper: the programs, the service, the filters and the autostart of the
-icon stay the job of `stopinet install` and `stopinet uninstall`.
+programs, collects the licenses of their libraries and passes the version
+from `Cargo.toml`. The installer is a wrapper: the programs, the service,
+the filters and the autostart of the icon stay the job of `stopinet
+install` and `stopinet uninstall`.
 
 - **Install and upgrade.** After the "Ready" page Setup extracts the three
   programs into its temporary folder and runs `stopinet install` from
@@ -452,6 +471,19 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
   task off, an upgrade removes the folder of the earlier installation. The
   guide and the example configuration are in the program folder anyway,
   readable without the network.
+- **Without the programs.** `remove-filters.ps1` in the program folder
+  disables the service, stops it and removes the filters when the programs
+  do not start, see the [recovery guide](Recovery). The network is closed
+  at that moment, so the script is installed together with them. Where Smart
+  App Control is on, the script may not work either.
+- **No Visual C++ package.** The C runtime is linked into the programs
+  (`.cargo/config.toml`), so that they start on a Windows without
+  `vcruntime140.dll`. `tools/build-installer.ps1` reads their import tables
+  and stops if one needs that library or `api-ms-win-crt-*`.
+- **Licenses.** `LICENSE.txt` in the program folder is the license of
+  stop-internet, `THIRD-PARTY.txt` has those of the libraries in the
+  programs, `THIRD-PARTY-RUST.html` those of the Rust standard library. The
+  build stops if a library has no license file.
 - **Uninstall.** Settings → Apps runs `stopinet uninstall` first. If it
   fails, the uninstaller stops before it deletes anything, so the programs
   that remove the filters stay. Then it asks whether to delete
@@ -463,15 +495,20 @@ icon stay the job of `stopinet install` and `stopinet uninstall`.
   WFP are not tested under x64 emulation on Arm64.
 - The programs and the installer are not signed. The UAC prompt shows
   "Unknown publisher", and SmartScreen may warn about a downloaded
-  installer.
+  installer. Smart App Control of Windows 11, where it is on, may block the
+  installer or a program, and it makes no exceptions for single programs.
 - Releases are built by GitHub Actions only. A version tag runs the
-  Release workflow: it builds the tagged commit with the dependencies of
-  `Cargo.lock`, runs the tests and puts the installer into a draft release
-  with its SHA-256 and a build provenance attestation signed through
-  Sigstore, so `gh attestation verify` shows that a downloaded installer
-  came from that workflow and tag. The text of the release comes from the
-  changelogs. The draft is published by hand, after section G of the
-  [manual tests](Manual-tests).
+  Release workflow: it builds the tagged commit with the Rust version of
+  `rust-toolchain.toml` and the dependencies of `Cargo.lock`, runs the tests
+  and puts the installer into a draft release with its SHA-256 and a build
+  provenance attestation signed through Sigstore, so `gh attestation verify`
+  shows that a downloaded installer came from that workflow and tag. The
+  text of the release comes from the changelogs. The draft is published by
+  hand, after section G of the [manual tests](Manual-tests).
+- Releases after 0.1.1 are immutable: once a release is published, nobody
+  can replace its files or move its tag, and a mistake is fixed with a new
+  version. GitHub signs an attestation of the published release, which
+  `gh release verify` and `gh release verify-asset` check.
 
 ## Decisions
 
