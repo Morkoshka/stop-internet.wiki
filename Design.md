@@ -297,6 +297,26 @@ every mode and state.
   shortcut "emergency off" runs `panic` without a terminal. If `uninstall`
   cannot remove every object, it keeps the programs, so that it can be run
   again.
+- **`panic` and a crash.** Windows cannot be told to forget a restart that it
+  has planned after a crash. So `panic` leaves a mark as soon as the service
+  is stopped, and the service asks Windows why it was started
+  (`QueryServiceDynamicInformation`). If the reason is a restart after a
+  failure and the mark is there, the service logs this and ends without an
+  error and without filters, so that Windows does not start it again. Any
+  other start, and one whose reason or mark cannot be read, removes the mark
+  and protects as usual. If the restart came just before the mark, `panic`
+  sees that the service was there again and starts over, with three tries at
+  most. If the service cannot be stopped, `panic` removes the mark: a service
+  that goes on protecting must not stay off after a crash. The mark is a
+  volatile registry key in `HKLM\SOFTWARE`: only administrators can write
+  there, and it does not survive a restart of Windows.
+- **`panic` and a service that does not stop.** `panic` waits up to 30
+  seconds for a service that is just starting, since it takes no requests
+  before it runs, and then 30 more for it to stop. After that it ends the
+  process of the service; the mark keeps the restart that follows from
+  protecting. If this fails as well, `panic` removes the persistent filters
+  and ends with an error, since a running service puts them back within a
+  minute.
 - **Session-only mode.** `stopinet install --session-only` starts the service
   with `--session-only`. It installs nothing persistent and keeps every rule,
   the baseline included, in its dynamic session, like a trial without a time
@@ -505,6 +525,27 @@ Limits:
 - The configuration lives in `%ProgramData%\stop-internet\config.toml`. The
   folder gets its own permissions: full control for SYSTEM and
   Administrators, read for Users, nothing inherited from `ProgramData`.
+- Any program may create folders in `ProgramData`, so this one may have been
+  there before the installation, and the owner of a file can always give
+  itself access again. `install` therefore makes Administrators the owner of
+  the folder and of everything in it. It does this before it stops the
+  service, and ends with an error that names the file if there is a link in
+  the folder, or if a program still holds something open that belonged to
+  another account. After such an error the earlier owners are put back, so
+  that the next try finds the same. If only a later step fails, the warnings
+  below have been printed and do not come again; with `--config` the one about
+  the kept configuration is not printed at all. Once the new configuration is
+  written next to the installed one, it checks the folder again. If the
+  configuration that is kept could be changed by an ordinary program until
+  then, `install` prints a warning with its path. One gap is left: Windows
+  does not show that a program has opened the folder only to change its
+  permissions, and such a program keeps this right until it ends. So if
+  anything belonged to another account, `install` also asks to restart Windows
+  and to install the configuration again from a file of your own. Setup shows
+  these warnings in a message at the end, a silent installation only in its
+  log. If the folder is missing when the service starts, the service creates
+  it with the same permissions from the first moment, or goes on without a
+  log.
 - The service log, `%ProgramData%\stop-internet\service.log`, records events
   (start, stop, mode changes, tunnel up and down, errors), never remote
   addresses. Over 1 MiB it starts over and keeps one previous file.
@@ -529,11 +570,41 @@ install` and `stopinet uninstall`.
 - **Install and upgrade.** After the "Ready" page Setup extracts the three
   programs into its temporary folder and runs `stopinet install` from
   there, without a window. That closes the running icons, stops the
-  service, copies the programs to `C:\Program Files\stop-internet`,
+  service, puts the programs into `C:\Program Files\stop-internet`,
   registers and starts the service and starts the icon without elevation.
   While the service is stopped, the baseline keeps blocking. If `install`
   fails, Setup stops with its output and adds nothing of its own; the setup
   log in `%TEMP%` has the output as well.
+- **A failed update.** `install` first writes the new programs and the new
+  configuration next to the installed ones (`*.install-new`) with copies of
+  the installed ones (`*.install-old`), while the service still runs. After
+  the service has stopped it only renames, so every file is the old one or the
+  new one at any moment, also after a power cut. If a step fails, the start of
+  the new version included, `install` stops the new version, puts the
+  programs, the configuration and the registration of the service back and
+  starts the earlier version and the icon. A service that was off, for example
+  after `stopinet panic`, stays off, and the filters of the new version are
+  removed again if there were none before. There is one exception: if the
+  switch to session-only mode has already removed the baseline of a stopped
+  service, the service is started, because only it can bring the baseline
+  back. From before the stop until the new service runs, or until just before
+  the earlier one is started again, Windows does not restart the service after
+  a crash: the restart would come seconds later and could switch on a
+  protection that was off. If the earlier version does not start at once,
+  Windows tries again. The error says what failed and whether the earlier
+  version is back. If something could not be put back, it names
+  `stopinet panic` for a blocked network and `stopinet status` for an open one.
+- **What a failed installation leaves.** A first installation leaves nothing
+  except the log. If filters are left that block, the programs stay, because
+  it takes them to remove the filters; likewise if the new service could not
+  be ended. For the same reason the new programs stay if those of a registered
+  service were missing.
+- **An installation that is ended halfway.** If `install` itself is ended,
+  the service may stay stopped until Windows restarts or `install` runs
+  again. Until then the baseline keeps blocking, but without one, in
+  session-only mode or after the switch to it, the network is open. Windows
+  also does not restart the service after a crash until `install` has run to
+  its end.
 - **Configuration.** An installed configuration is kept. Without one, Setup
   installs the example for Happ, and first warns if `happd.exe` is not where
   the example expects it: with another VPN client that configuration blocks
@@ -632,7 +703,8 @@ install` and `stopinet uninstall`.
 - Unit tests cover the configuration, the policy invariants, the filter
   plan (including "the persistent part is the same in every state"), the
   tunnel observation, the event loop of the service and what it does when
-  a WFP call fails or filters disappear, the mode selection
+  a WFP call fails or filters disappear, an installation in which every step
+  fails in turn, the mode selection
   with its timer and resets, the pipe protocol, a round trip over a real
   named pipe, the icons and menu of the tray, and how it reads the system
   proxy and picks the mode from it. They run in CI.
