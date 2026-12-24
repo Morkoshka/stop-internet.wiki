@@ -27,7 +27,9 @@ Set-Alias stopinet 'C:\Program Files\stop-internet\stopinet.exe'
   [The tunnel is up, but nothing loads](#the-tunnel-is-up-but-nothing-loads).
 - **Red with a cross.** Blocked on purpose: the tunnel is down in "tunnel
   only" mode, or the service is not running. The tooltip says which.
-  Connect the VPN client, or go on below.
+  Connect the VPN client, or go on below. Two exceptions: in trial mode
+  (`--session-only`) and after "Emergency off" nothing is blocked while the
+  service is not running, although the icon is red.
 - **Grey with a dash.** Protection is off, stop-internet blocks nothing.
 - **No icon.** It was closed or did not start; start it from the Start
   menu ("stop-internet") or with Win+R:
@@ -38,8 +40,7 @@ Set-Alias stopinet 'C:\Program Files\stop-internet\stopinet.exe'
 
 Tray menu → **Normal internet** → "For 15 minutes", "For 1 hour" or "Until
 reboot or sleep", then confirm the UAC prompt. It ends by itself, and also
-at every reboot, wake-up from sleep and sign-in. It needs the running
-service.
+at every reboot, sleep and sign-in. It needs the running service.
 
 The same from the terminal, until the next reboot:
 
@@ -105,17 +106,19 @@ Restart-Service stopinet
 ```
 
 `policy` prints the rules or the error in the file. While the service
-restarts, the baseline keeps blocking.
+restarts, the baseline keeps blocking. Trial mode (`--session-only`) has no
+baseline, so there the network is open until the service runs again.
 
 ### The service does not start
 
 The icon is red with "Service stopped", `stopinet status` shows the same.
 The persistent baseline then blocks everything except loopback, DHCP and
-the apps in the `direct` list: that is fail-closed, by design. The reason
-is at the end of the service log, `C:\ProgramData\stop-internet\service.log`
-(tray menu → Service log). Most often it is an error in the configuration:
-fix it as above and start the service. If that does not help, use
-[Emergency off](#2-emergency-off).
+the apps in the `direct` list: that is fail-closed, by design. Only in trial
+mode (`--session-only`), which has no baseline, nothing is blocked then. The
+reason is at the end of the service log,
+`C:\ProgramData\stop-internet\service.log` (tray menu → Service log). Most
+often it is an error in the configuration: fix it as above and start the
+service. If that does not help, use [Emergency off](#2-emergency-off).
 
 ### The tunnel is up, but nothing loads
 
@@ -123,12 +126,20 @@ The tunnel daemon of the VPN client (`[client] tunnel_apps`, for Happ
 `happd.exe`) is not at the path in the configuration, so stop-internet
 blocks it. This happens when the client is installed elsewhere or moves
 its files in an update. The service log then has lines like
-`note: app happd.exe skipped`. Correct the path, check that the file is
-there and restart the service:
+`note: app happd.exe skipped`. Check whether the file is there:
 
 ```powershell
 Test-Path 'C:\Program Files\FlyFrogLLC\Happ\happd.exe'
 ```
+
+If the path in the configuration is right and the file was only missing,
+for example during an update of the client, there is nothing to do: the
+service looks for it again once a minute and logs `app happd.exe found`.
+Until then `stopinet status` shows a line "skipped" with the number of
+programs that were not found. Only a program on a network share needs a
+restart of the service.
+If the client is elsewhere, correct the path and restart the service, see
+[After editing the configuration](#after-editing-the-configuration).
 
 The same goes for `proxy_apps` in proxy mode and for the apps in the
 `direct` list.
@@ -154,7 +165,8 @@ tunnel in the VPN client itself.
 
 If `C:\Program Files\stop-internet` was deleted without uninstalling, or an
 antivirus removed a program, the persistent filters stay and keep blocking.
-A PowerShell script takes them out without the programs.
+A PowerShell script takes them out without the programs. Trial mode
+(`--session-only`) has none, so nothing is blocked once the service is gone.
 
 1. If the folder is still there, run the script from it, in PowerShell
    started as administrator:

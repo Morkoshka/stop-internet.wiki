@@ -53,12 +53,13 @@ machine without stop-internet filters.
 | # | Do | Expect |
 |---|---|---|
 | A1 | `.\target\release\stopinet.exe install --config config\stopinet.local.toml --session-only` | "service running". Changes: programs in `C:\Program Files\stop-internet`, configuration in `C:\ProgramData\stop-internet` (writable by administrators only), service `stopinet` set to start automatically. Undo: `stopinet uninstall`. |
-| A2 | `stopinet status` | service running, start AutoStart, session-only; provider and sublayer "session"; 0 persistent, 0 boot-time, some session filters; tunnel as in Happ. |
+| A2 | `stopinet status` | service running, start AutoStart, session-only; provider and sublayer "session"; 0 persistent, 0 boot-time, some session filters; tunnel as in Happ. `version` shows the version just built, the same for `stopinet` and for the service. |
 | A3 | Disconnect Happ, open a site, connect again | Sites stop loading within about 2 s; after reconnecting they load again. The log shows "tunnel down" and "tunnel up". |
 | A4 | `Stop-Service stopinet`, then `stopinet status` | All filters gone, internet unrestricted. `Start-Service stopinet` brings them back. |
-| A5 | `Stop-Process -Name stopinet-service -Force` | Within about 5 s the service runs again (`stopinet status`), the log shows a new start. |
-| A6 | Sleep, wake up | The log shows "woke up, mode TunnelOnly"; the tunnel is followed as before. |
+| A5 | `Stop-Process -Name stopinet-service -Force` | Within about 5 s the service runs again (`stopinet status`), the log shows a new start. Until then the internet is open (session-only). |
+| A6 | Sleep, wake up | The log shows "going to sleep, mode TunnelOnly" with the time of falling asleep, then "woke up, mode TunnelOnly"; the tunnel is followed as before. |
 | A7 | Restart Windows | The service starts by itself; until it does, the internet is open (session-only). |
+| A8 | With Happ connected: `stopinet status`; `stopinet mode normal --minutes 5`; `stopinet mode tunnel`; `stopinet status`; wait a little over a minute; `Get-Content C:\ProgramData\stop-internet\service.log -Tail 10` | Changes the mode for a moment and nothing else; until `stopinet mode tunnel` undoes it, programs can connect past the tunnel. The log has a line "mode …: … filters in the session" for each of the two changes. `status` shows the same number of session filters both times, and it is the number in the last of these lines: the service finds all its filters, and none of "normal internet" is left. The log has no line with "cannot apply the rules", "unknown filters" or "filters are missing". |
 
 ## B. Persistent baseline
 
@@ -72,7 +73,9 @@ machine without stop-internet filters.
 | B6 | Sleep, wake up | As A6; nothing passes before the tunnel is back. |
 | B7 | Restart Windows, then shut down and power on (Fast Startup) | Before Happ connects nothing loads; after it connects everything works. The log shows a new start of the service and the baseline both times. |
 | B8 | Disconnect Happ, connect it again; then `Get-Content C:\ProgramData\stop-internet\service.log -Tail 6` | After "tunnel down", one or two lines "mode TunnelOnly, tunnel up: … filters in the session". The last one has as many filters as `stopinet status` shows. If there are two, Happ gave the adapter its address after bringing it up; the second line then follows within a fraction of a second, without waiting for the check every 2 s. |
-| B9 | `stopinet uninstall` | "service removed", every filter removed, programs deleted; configuration and log stay in `C:\ProgramData\stop-internet`. |
+| B9 | A program from `direct` that is not there yet. As administrator, add `'C:\ProgramData\stop-internet\test.exe'` to `apps` under `[direct]` in `C:\ProgramData\stop-internet\config.toml`; `Restart-Service stopinet`; `stopinet status`. Then `Copy-Item C:\Windows\System32\curl.exe C:\ProgramData\stop-internet\test.exe` and wait a minute | At first `status` has a line "skipped: 1 program not found…" and the log "note: app test.exe skipped". Within a minute after the copy the log shows "app test.exe found" and "baseline installed" with 4 more persistent filters and as many more boot-time copies, and the line "skipped" is gone. Undo: remove the line from the configuration, delete `test.exe`, restart the service. |
+| B10 | DHCP. Disconnect Happ; `ipconfig /release`, then `ipconfig /renew` | The computer gives its address back and gets one again within a few seconds: `ipconfig` shows the same kind of address as before, not one that starts with 169.254. The log has no line "app svchost.exe skipped". If no address comes, `stopinet panic` and `ipconfig /renew` bring it back; please note this. |
+| B11 | `stopinet uninstall` | "service removed", every filter removed, programs deleted; configuration and log stay in `C:\ProgramData\stop-internet`. |
 
 ## C. Tray icon and modes
 
@@ -91,7 +94,7 @@ elevated; they say so.
 | C6 | Menu: Normal internet, For 15 minutes; answer **No** in the UAC prompt (program `stopinet-tray.exe`, unknown publisher) | Nothing changes. |
 | C7 | The same, answer **Yes** | The shield turns grey with a dash, tooltip "Protection off", "15 min left"; with Happ disconnected sites load directly. Log: "normal internet for 15 min, asked by an administrator". Back: menu, Tunnel only, without a prompt. |
 | C8 | Disconnect Happ. In the elevated window: `stopinet mode normal --minutes 1`; start a large download or a video in the browser; wait | After a minute and at most 2 s more the shield turns red, the log shows "normal internet time is up", and the download or video stops: returning to a protected mode cuts direct connections. Connect Happ again. |
-| C9 | Menu: Proxy; sleep, wake up | Still Proxy (log "woke up, mode Proxy"). Then menu: Normal internet, Until reboot or sleep (UAC), sleep and wake up again: log "woke up, mode TunnelOnly", the shield is green or red. |
+| C9 | Menu: Proxy; sleep, wake up | Still Proxy (log "going to sleep, mode Proxy" and "woke up, mode Proxy"). Then menu: Normal internet, Until reboot or sleep (UAC), sleep and wake up again: the log shows "going to sleep, mode TunnelOnly" and right after it "mode TunnelOnly, tunnel …: … filters in the session", both before the time of the wake-up, then "woke up, mode TunnelOnly"; the shield is green or red. |
 | C10 | Normal internet until reboot as in C9, then sign out (Start, your name, Sign out) and sign in | The log shows "user logged on, mode TunnelOnly". The tray icon starts by itself after the sign-in. |
 | C11 | Normal internet until reboot, then shut down and power on (Fast Startup) | Tunnel only after the power-on: the log shows a new start of the service or "user logged on, mode TunnelOnly". |
 | C12 | `Stop-Service stopinet`, look at the icon, then `Start-Service stopinet` | While stopped: a red shield, "Service stopped", the menu offers only the log and closing. After the start the icon follows the tunnel again within a second or two. |
